@@ -698,6 +698,20 @@ fun SettingsScreen(nav: NavHostController) {
     Column {
         TopBar("Settings", nav)
         LazyColumn(contentPadding = PaddingValues(16.dp)) {
+            Session.me?.account?.let { a ->
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(16.dp)).background(Panel).clickable { nav.navigate("jace/${Uri.encode(a.handle)}") }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(a.name, a.picture, 40)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("View your channel", fontWeight = FontWeight.SemiBold)
+                            Text("@${a.handle}", color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
             item { Text("Services", fontWeight = FontWeight.Bold, color = Muted) }
             items(ServiceList, key = { it.first }) { (id, label) ->
                 val on = services?.contains(id) == true

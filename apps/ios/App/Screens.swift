@@ -892,6 +892,19 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            if let a = session.me?.account {
+                Section {
+                    NavigationLink(value: Route.jaceChannel(handle: a.handle, name: a.name)) {
+                        HStack(spacing: 12) {
+                            Avatar(name: a.name, picture: a.picture, size: 40)
+                            VStack(alignment: .leading) {
+                                Text("View your channel")
+                                Text("@\(a.handle)").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
             Section {
                 ForEach(serviceList, id: \.0) { s in
                     Toggle(s.1, isOn: Binding(get: { services.contains(s.0) }, set: { on in

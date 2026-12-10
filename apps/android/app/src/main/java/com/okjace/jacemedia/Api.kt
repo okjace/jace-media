@@ -149,6 +149,7 @@ data class SearchResults(
     val shorts: List<Video> = emptyList(),
     val channels: List<FoundChannel> = emptyList(),
     val posts: List<Post> = emptyList(),
+    val people: List<FoundPerson> = emptyList(),
 )
 
 @Serializable data class VideoStream(val type: String, val url: String? = null, val id: String? = null)
@@ -175,9 +176,20 @@ data class WatchVideo(
 @Serializable data class Watch(val video: WatchVideo, val upNext: List<Video> = emptyList())
 
 @Serializable
-data class ChannelPage(val channel: Info, val videos: List<Video> = emptyList(), val shorts: List<Video> = emptyList()) {
-    @Serializable data class Info(val name: String, val picture: String? = null, val subscribers: Double? = null)
+data class ChannelPage(val channel: Info, val videos: List<Video> = emptyList(), val shorts: List<Video> = emptyList(), val posts: List<Post> = emptyList()) {
+    @Serializable
+    data class Info(
+        val name: String,
+        val picture: String? = null,
+        val subscribers: Double? = null,
+        val sub: String? = null,
+        val handle: String? = null,
+        val bio: String? = null,
+    )
 }
+
+/** A Jace Media channel (a person on Jace Media) found by search. */
+@Serializable data class FoundPerson(val sub: String, val handle: String, val name: String, val picture: String? = null)
 
 @Serializable data class HistoryItem(val source: String, val id: String, val title: String, val channelName: String? = null)
 @Serializable data class HistoryList(val items: List<HistoryItem> = emptyList())

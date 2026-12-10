@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, useSyncExternalStore } from "react";
 import { DEFAULT_EXTENSIONS, type Extensions } from "@/lib/extensions";
 import type { Service } from "@/lib/services";
 import type { AccountSummary } from "@/lib/types";
@@ -130,10 +130,15 @@ export function AppProvider({
   return <AppContext.Provider value={{ current, others, services, feeds, extensions, subs, invidious, mini, setMini, notice, showNotice }}>{children}</AppContext.Provider>;
 }
 
+const noSubscribe = () => () => {};
+
 export function Notices() {
   const { notice, showNotice } = useApp();
   const pathname = usePathname();
-  if (!notice) return null;
+  // Nothing until the page has loaded in the browser: a notice set while part of the page is still
+  // loading (like "signed in") would otherwise draw it differently from the server's copy.
+  const loaded = useSyncExternalStore(noSubscribe, () => true, () => false);
+  if (!notice || !loaded) return null;
   return (
     <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
       <div

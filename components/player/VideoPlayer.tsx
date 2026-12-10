@@ -185,7 +185,17 @@ export function VideoPlayer({
   const [ended, setEnded] = useState(false);
   // YouTube flashes its own play/pause sign in the middle when the state changes; ours covers it.
   const [bezel, setBezel] = useState(false);
+  /** Which sign ours shows while it covers YouTube's. */
+  const [bezelIcon, setBezelIcon] = useState<"play" | "pause">("play");
   const bezelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Up the moment you tap (YouTube draws its sign before it tells us the video changed state), and
+  // kept up until YouTube's has faded.
+  const coverBezel = useCallback((icon?: "play" | "pause") => {
+    if (icon) setBezelIcon(icon);
+    setBezel(true);
+    if (bezelTimer.current) clearTimeout(bezelTimer.current);
+    bezelTimer.current = setTimeout(() => setBezel(false), 1100);
+  }, []);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
@@ -380,11 +390,7 @@ export function VideoPlayer({
             if (activeRef.current) p.playVideo();
           },
           onStateChange: ({ data }) => {
-            if (data === YT_STATE.PLAYING || data === YT_STATE.PAUSED) {
-              setBezel(true);
-              if (bezelTimer.current) clearTimeout(bezelTimer.current);
-              bezelTimer.current = setTimeout(() => setBezel(false), 900);
-            }
+            if (data === YT_STATE.PLAYING || data === YT_STATE.PAUSED) coverBezel(data === YT_STATE.PLAYING ? "pause" : "play");
             setPlaying(data === YT_STATE.PLAYING || data === YT_STATE.BUFFERING);
             setWaiting(data === YT_STATE.BUFFERING);
             if (data === YT_STATE.PLAYING) setStarted(true);
@@ -538,10 +544,11 @@ export function VideoPlayer({
       setCountdown(null);
     }
     const willPlay = e.paused();
+    if (mode === "youtube") coverBezel(willPlay ? "pause" : "play");
     if (willPlay) e.play();
     else e.pause();
     if (compact) setFlash(willPlay ? "play" : "pause");
-  }, [armed, ended, compact]);
+  }, [armed, ended, compact, mode, coverBezel]);
 
   const seekTo = useCallback(
     (t: number) => {
@@ -976,10 +983,10 @@ export function VideoPlayer({
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <span
               className={`flex h-[88px] w-[88px] items-center justify-center rounded-full bg-[#111317] text-white ring-1 ring-white/20 transition-transform group-hover/player:scale-105 ${
-                playing ? "animate-[fadeout_0.9s_ease-in_forwards]" : ""
+                bezel && bezelIcon === "pause" ? "animate-[fadeout_1.1s_ease-in_forwards]" : ""
               }`}
             >
-              <Icon d={ended ? ICONS.replay : playing ? ICONS.pause : ICONS.play} size={38} />
+              <Icon d={ended ? ICONS.replay : bezel ? (bezelIcon === "pause" ? ICONS.pause : ICONS.play) : ICONS.play} size={38} />
             </span>
           </div>
         )}

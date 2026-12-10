@@ -200,6 +200,7 @@ fun App() {
             composable("you") { YouScreen(nav) }
             composable("watch/{source}/{id}") { e -> WatchScreen(nav, e.arguments?.getString("source") ?: "youtube", e.arguments?.getString("id") ?: "") }
             composable("channel/{id}") { e -> ChannelScreen(nav, e.arguments?.getString("id") ?: "") }
+            composable("jace/{handle}") { e -> ChannelScreen(nav, e.arguments?.getString("handle") ?: "", kind = "jace") }
             composable("post/{network}/{id}") { e -> PostScreen(nav, e.arguments?.getString("network") ?: "jace", e.arguments?.getString("id") ?: "") }
             composable("posts") { PostsScreen(nav) }
             composable("notifications") { NotificationsScreen(nav) }
@@ -220,6 +221,7 @@ fun App() {
 
 fun NavHostController.watch(v: Video) = navigate("watch/${v.source}/${Uri.encode(v.id)}")
 fun NavHostController.channel(id: String) = navigate("channel/${Uri.encode(id)}")
+fun NavHostController.jaceChannel(handle: String) = navigate("jace/${Uri.encode(handle)}")
 fun NavHostController.post(p: Post) = navigate("post/${p.network}/${Uri.encode(p.id)}")
 
 // ---------- Loading ----------
@@ -552,8 +554,9 @@ fun ShortsScreen(nav: NavHostController) {
         is Load.Ready -> {
             val list = s.value.videos
             val pager = rememberPagerState { list.size }
-            VerticalPager(pager, modifier = Modifier.fillMaxSize().background(Color.Black), key = { list[it].source + list[it].id }) { page ->
-                ShortPage(list[page], pager.currentPage == page, nav) { comments = list[page] }
+            // The next Short is built (and its player gets ready) while you watch this one.
+            VerticalPager(pager, modifier = Modifier.fillMaxSize().background(Color.Black), beyondViewportPageCount = 1, key = { list[it].source + list[it].id }) { page ->
+                ShortPage(list[page], pager.currentPage == page, page == pager.currentPage + 1, nav) { comments = list[page] }
             }
         }
     }
@@ -561,17 +564,21 @@ fun ShortsScreen(nav: NavHostController) {
 }
 
 @Composable
-fun ShortPage(v: Video, active: Boolean, nav: NavHostController, onComments: () -> Unit) {
+fun ShortPage(v: Video, active: Boolean, next: Boolean, nav: NavHostController, onComments: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var vote by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
-        if (active) {
-            val player = rememberJacePlayer(if (v.source == "jace" && v.src != null) null else v.id, if (v.source == "jace") v.src else null, loop = true)
-            PlayerSurface(player, Modifier.fillMaxSize().clickable { player.toggle() })
-            if (!player.playing && player.ready) {
+        if (active || next) {
+            val player = rememberJacePlayer(if (v.source == "jace" && v.src != null) null else v.id, if (v.source == "jace") v.src else null, loop = true, autoplay = active)
+            LaunchedEffect(active) { if (active) player.play() else player.pause() }
+            PlayerSurface(player, Modifier.fillMaxSize().clickable(enabled = active) { player.toggle() })
+            if (!active) {
+                // Getting ready underneath its picture.
+                AsyncImage(model = v.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else if ((!player.playing && player.ready) || player.sign != null) {
                 Box(Modifier.align(Alignment.Center).size(80.dp).clip(CircleShape).background(Background), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(38.dp))
+                    Icon(if (player.sign == "pause") Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(38.dp))
                 }
             }
         } else {
@@ -682,6 +689,18 @@ fun SearchScreen(nav: NavHostController) {
             is Load.Failed -> Failed(s.message, reload)
             is Load.Ready -> LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp)) {
                 val r = s.value
+                items(r.people, key = { "jm" + it.sub }) { pr ->
+                    ChannelHold(nav, "jace", pr.sub, pr.name, pr.picture, onClick = { nav.jaceChannel(pr.handle) }) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(pr.name, pr.picture, 52)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(pr.name, fontWeight = FontWeight.Bold)
+                                Text("@${pr.handle} · Jace Media channel", fontSize = 12.sp, color = Muted)
+                            }
+                        }
+                    }
+                }
                 items(r.channels.take(3), key = { "c" + it.id }) { c ->
                     ChannelHold(nav, "youtube", c.id, c.name, c.picture, onClick = { nav.channel(c.id) }) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -824,8 +843,10 @@ fun WatchScreen(nav: NavHostController, source: String, id: String) {
 }
 
 @Composable
-fun ChannelScreen(nav: NavHostController, id: String) {
-    val (state, reload) = rememberApi<ChannelPage>("/api/app/channel/youtube/${Uri.encode(id)}")
+fun ChannelScreen(nav: NavHostController, id: String, kind: String = "youtube") {
+    var sort by rememberSaveable { mutableStateOf("latest") }
+    var tab by rememberSaveable { mutableStateOf("videos") }
+    val (state, reload) = rememberApi<ChannelPage>("/api/app/channel/$kind/${Uri.encode(id)}?sort=$sort")
     Column {
         TopBar((state as? Load.Ready)?.value?.channel?.name ?: "", nav)
         when (val s = state) {
@@ -833,21 +854,54 @@ fun ChannelScreen(nav: NavHostController, id: String) {
             is Load.Failed -> Failed(s.message, reload)
             is Load.Ready -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 val p = s.value
+                val followRef = if (kind == "jace") p.channel.sub.orEmpty() else id
+                val mine = kind == "jace" && Session.me?.account?.sub == p.channel.sub
                 item {
-                    ChannelHold(nav, "youtube", id, p.channel.name, p.channel.picture, onClick = null, modifier = Modifier.padding(bottom = 18.dp)) {
+                    ChannelHold(nav, kind, if (mine) "" else followRef, p.channel.name, p.channel.picture, onClick = null, modifier = Modifier.padding(bottom = 12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Avatar(p.channel.name, p.channel.picture, 64)
                             Spacer(Modifier.width(14.dp))
                             Column {
                                 Text(p.channel.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                p.channel.handle?.let { Text("@$it · Jace Media", fontSize = 12.sp, color = Muted) }
                                 compact(p.channel.subscribers)?.let { Text("$it subscribers", fontSize = 12.sp, color = Muted) }
-                                Text(if (Session.isFollowing("youtube", id)) "Subscribed · hold to change" else "Hold to subscribe", fontSize = 11.sp, color = Muted)
+                                if (!mine) Text(if (Session.isFollowing(kind, followRef)) "Subscribed · hold to change" else "Hold to subscribe", fontSize = 11.sp, color = Muted)
+                            }
+                        }
+                    }
+                    p.channel.bio?.takeIf { it.isNotBlank() }?.let { Text(it, modifier = Modifier.padding(bottom = 12.dp)) }
+                    // Like YouTube: Videos, Shorts (and Posts), Latest first, or Popular or Oldest.
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                        item { FilterChip(selected = tab == "videos", onClick = { tab = "videos" }, label = { Text("Videos ${p.videos.size}") }) }
+                        if (p.shorts.isNotEmpty()) item { FilterChip(selected = tab == "shorts", onClick = { tab = "shorts" }, label = { Text("Shorts ${p.shorts.size}") }) }
+                        if (p.posts.isNotEmpty()) item { FilterChip(selected = tab == "posts", onClick = { tab = "posts" }, label = { Text("Posts ${p.posts.size}") }) }
+                    }
+                    if (tab != "posts") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                            listOf("latest" to "Latest", "popular" to "Popular", "oldest" to "Oldest").forEach { (v, label) ->
+                                Pill(label, on = sort == v) { sort = v }
                             }
                         }
                     }
                 }
-                item { ShortsRow(p.shorts, nav) }
-                items(p.videos, key = { it.source + it.id }) { VideoCard(it, nav) }
+                when (tab) {
+                    "shorts" -> items(p.shorts.chunked(3), key = { r -> r.joinToString { it.id } }) { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                            row.forEach { v ->
+                                Column(Modifier.weight(1f).clickable { nav.watch(v) }) {
+                                    AsyncImage(model = v.thumbnail, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)).background(Panel))
+                                    Text(v.title, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    "posts" -> items(p.posts, key = { "p" + it.id }) { PostCard(it, nav) }
+                    else -> {
+                        if (p.videos.isEmpty()) item { Text("No videos yet.", color = Muted) }
+                        items(p.videos, key = { it.source + it.id }) { VideoCard(it, nav) }
+                    }
+                }
             }
         }
     }
@@ -886,6 +940,7 @@ fun YouScreen(nav: NavHostController) {
             }
         }
         if (Session.signedIn) {
+            account?.let { a -> item { Item("View your channel", Icons.Filled.AccountBox) { nav.jaceChannel(a.handle) } } }
             item { Text("Make", fontWeight = FontWeight.Bold, color = Muted, modifier = Modifier.padding(top = 8.dp)) }
             item { Item("Write a post", Icons.Filled.Edit) { nav.navigate("compose") } }
             item { Item("Upload a video", Icons.Filled.Upload) { nav.navigate("upload") } }

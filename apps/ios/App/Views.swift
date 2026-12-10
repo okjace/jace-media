@@ -12,6 +12,7 @@ let jacePanel = Color(red: 0x1c / 255, green: 0x1f / 255, blue: 0x26 / 255)
 enum Route: Hashable {
     case watch(source: String, id: String)
     case channel(id: String, name: String)
+    case jaceChannel(handle: String, name: String)
     case post(network: String, id: String)
     case playlist(id: String, name: String)
     case feed(id: String, name: String)
@@ -23,6 +24,7 @@ func destination(_ route: Route) -> some View {
     switch route {
     case let .watch(source, id): WatchView(source: source, id: id)
     case let .channel(id, name): ChannelView(id: id, name: name)
+    case let .jaceChannel(handle, name): ChannelView(id: handle, name: name, kind: "jace")
     case let .post(network, id): PostDetailView(network: network, id: id)
     case let .playlist(id, name): PlaylistView(id: id, name: name)
     case let .feed(id, name): FeedView(id: id, name: name)
@@ -419,6 +421,9 @@ struct HomeView: View {
 struct ShortsView: View {
     @StateObject private var shorts = Loader<VideoList>("/api/app/shorts")
     @State private var current: String?
+    /// Players for the Short you're on and the next one, which gets ready while you watch,
+    /// so swiping starts it right away.
+    @State private var models: [String: PlayerModel] = [:]
 
     var body: some View {
         Group {
@@ -426,7 +431,7 @@ struct ShortsView: View {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 0) {
                         ForEach(list) { v in
-                            ShortPage(video: v, active: current == v.id || (current == nil && v.id == list.first?.id))
+                            ShortPage(video: v, active: current == v.id || (current == nil && v.id == list.first?.id), model: models[v.id])
                                 .containerRelativeFrame([.horizontal, .vertical])
                                 .id(v.id)
                         }
@@ -435,6 +440,7 @@ struct ShortsView: View {
                 }
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $current)
+                .onChange(of: current, initial: true) { _, id in prepare(list, id ?? list.first?.id) }
                 .scrollIndicators(.hidden)
                 .ignoresSafeArea(edges: .top)
             } else if let error = shorts.error {
@@ -446,6 +452,26 @@ struct ShortsView: View {
         .background(Color.black)
         .task { if shorts.value == nil { await shorts.load() } }
         .toolbar(.hidden, for: .navigationBar)
+        .onDisappear { models.values.forEach { $0.pause() } }
+    }
+
+    private func prepare(_ list: [Video], _ id: String?) {
+        guard let id, let i = list.firstIndex(where: { $0.id == id }) else { return }
+        var keep: [String: PlayerModel] = [:]
+        for (n, v) in list[i..<min(i + 2, list.count)].enumerated() {
+            let model = models[v.id] ?? makeModel(v, autoplay: n == 0)
+            if n == 0 { model.play() } else { model.pause() }
+            keep[v.id] = model
+        }
+        for (k, m) in models where keep[k] == nil { m.pause() }
+        models = keep
+    }
+
+    private func makeModel(_ v: Video, autoplay: Bool) -> PlayerModel {
+        if v.source == "jace", let src = v.src, let url = URL(string: src) {
+            return PlayerModel(.file(url), loop: true, autoplay: autoplay)
+        }
+        return PlayerModel(.youtube(v.id), loop: true, autoplay: autoplay)
     }
 }
 
@@ -453,20 +479,25 @@ struct ShortPage: View {
     @EnvironmentObject var session: SessionStore
     let video: Video
     let active: Bool
-    @State private var model: PlayerModel?
+    /// Made by ShortsView: ready before you get here.
+    let model: PlayerModel?
     @State private var comments = false
     @State private var vote = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.black
-            if active, let model {
+            if let model, !active {
+                // The next Short getting ready underneath its picture.
+                PlayerSurface(model: model)
+                Thumb(url: video.thumbURL, ratio: 9 / 16)
+            } else if active, let model {
                 PlayerSurface(model: model)
                     .contentShape(Rectangle())
                     .onTapGesture { model.toggle() }
                     .overlay {
-                        if !model.playing && model.ready {
-                            Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(.white)
+                        if (!model.playing && model.ready) || model.sign != nil {
+                            Image(systemName: model.sign ?? "play.fill").font(.system(size: 30)).foregroundStyle(.white)
                                 .frame(width: 80, height: 80).background(Circle().fill(jaceBackground))
                                 .allowsHitTesting(false)
                         }
@@ -507,22 +538,6 @@ struct ShortPage: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .padding(.bottom, 96)
-        }
-        .onChange(of: active, initial: true) { _, on in
-            if on {
-                if model == nil {
-                    if video.source == "jace", let src = video.src, let url = URL(string: src) {
-                        model = PlayerModel(.file(url), loop: true)
-                    } else {
-                        model = PlayerModel(.youtube(video.id), loop: true)
-                    }
-                } else {
-                    model?.play()
-                }
-            } else {
-                model?.pause()
-                model = nil
-            }
         }
         .sheet(isPresented: $comments) {
             CommentsSheet(source: video.source, id: video.id, title: video.title)
@@ -627,6 +642,20 @@ struct SearchView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if searching { LoadingView() }
                 if let r = results {
+                    ForEach(r.people ?? []) { p in
+                        NavigationLink(value: Route.jaceChannel(handle: p.handle, name: p.name)) {
+                            HStack(spacing: 12) {
+                                Avatar(name: p.name, picture: p.picture, size: 52)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.name).font(.headline)
+                                    Text("@\(p.handle) · Jace Media channel").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .channelHold(kind: "jace", ref: p.sub, name: p.name, picture: p.picture, showGoTo: false)
+                    }
                     ForEach(r.channels.prefix(3), id: \.id) { c in
                         NavigationLink(value: Route.channel(id: c.id, name: c.name)) {
                             HStack(spacing: 12) {
@@ -643,7 +672,7 @@ struct SearchView: View {
                     }
                     ForEach(r.videos) { VideoCard(video: $0) }
                     ForEach(r.posts) { PostRow(post: $0) }
-                    if r.videos.isEmpty && r.posts.isEmpty && r.channels.isEmpty { Text("Nothing found.").foregroundStyle(.secondary) }
+                    if r.videos.isEmpty && r.posts.isEmpty && r.channels.isEmpty && (r.people ?? []).isEmpty { Text("Nothing found.").foregroundStyle(.secondary) }
                 } else if !searching {
                     VStack(spacing: 10) {
                         Image(systemName: "magnifyingglass").font(.system(size: 40)).foregroundStyle(.secondary)
@@ -819,12 +848,18 @@ struct ChannelView: View {
     @EnvironmentObject var session: SessionStore
     let id: String
     let name: String
+    /// "youtube" (id is the channel id) or "jace" (id is the person's handle).
+    var kind = "youtube"
     @State private var page: ChannelPage?
+    @State private var tab = "videos"
+    @State private var sort = "latest"
+    @State private var failed = false
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if let p = page {
+                    let followRef = kind == "jace" ? (p.channel.sub ?? "") : id
                     if let b = p.channel.banner, let url = URL(string: b) {
                         AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.05) }
                             .frame(height: 90).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -833,15 +868,43 @@ struct ChannelView: View {
                         Avatar(name: p.channel.name, picture: p.channel.picture, size: 64)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(p.channel.name).font(.title2.weight(.bold))
+                            if let h = p.channel.handle { Text("@\(h) · Jace Media").font(.caption).foregroundStyle(.secondary) }
                             if let s = compactNumber(p.channel.subscribers) { Text("\(s) subscribers").font(.caption).foregroundStyle(.secondary) }
-                            Text(session.isFollowing("youtube", id) ? "Subscribed · hold to change" : "Hold to subscribe").font(.caption2).foregroundStyle(.secondary)
+                            if session.me?.account?.sub != p.channel.sub || kind != "jace" {
+                                Text(session.isFollowing(kind, followRef) ? "Subscribed · hold to change" : "Hold to subscribe").font(.caption2).foregroundStyle(.secondary)
+                            }
                         }
                     }
-                    .channelHold(kind: "youtube", ref: id, name: p.channel.name, picture: p.channel.picture, showGoTo: false)
-                    if !p.shorts.isEmpty {
-                        Shelf(title: "Shorts", icon: "play.rectangle.on.rectangle") { ForEach(p.shorts) { ShortCard(video: $0) } }
+                    .channelHold(kind: kind, ref: followRef, name: p.channel.name, picture: p.channel.picture, showGoTo: false)
+                    if let bio = p.channel.bio, !bio.isEmpty { Text(bio).font(.subheadline) }
+
+                    // Like YouTube: Videos, Shorts (and Posts) tabs, Latest first, or Popular or Oldest.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            tabButton("videos", "Videos \(p.videos.count)")
+                            if !p.shorts.isEmpty { tabButton("shorts", "Shorts \(p.shorts.count)") }
+                            if let posts = p.posts, !posts.isEmpty { tabButton("posts", "Posts \(posts.count)") }
+                        }
                     }
-                    ForEach(p.videos) { VideoCard(video: $0) }
+                    if tab != "posts" {
+                        Picker("Order", selection: $sort) {
+                            Text("Latest").tag("latest")
+                            Text("Popular").tag("popular")
+                            Text("Oldest").tag("oldest")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    switch tab {
+                    case "shorts":
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 10)], spacing: 14) { ForEach(p.shorts) { ShortCard(video: $0) } }
+                    case "posts":
+                        ForEach(p.posts ?? []) { PostRow(post: $0) }
+                    default:
+                        if p.videos.isEmpty { Text("No videos yet.").foregroundStyle(.secondary) }
+                        ForEach(p.videos) { VideoCard(video: $0) }
+                    }
+                } else if failed {
+                    ErrorView(message: "Couldn't load this channel.") { Task { await load() } }
                 } else {
                     LoadingView()
                 }
@@ -850,7 +913,28 @@ struct ChannelView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { page = try? await API.get("/api/app/channel/youtube/\(id)", as: ChannelPage.self) }
+        .task(id: sort) { await load() }
+    }
+
+    private func tabButton(_ id: String, _ label: String) -> some View {
+        Button { tab = id } label: {
+            Text(label).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .foregroundStyle(tab == id ? Color.black : Color.white)
+                .glassCapsule(tint: tab == id ? .white : nil)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func load() async {
+        let ref = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        if let p = try? await API.get("/api/app/channel/\(kind)/\(ref)?sort=\(sort)", as: ChannelPage.self) {
+            page = p
+            failed = false
+            if p.videos.isEmpty && !p.shorts.isEmpty && tab == "videos" { tab = "shorts" }
+        } else if page == nil {
+            failed = true
+        }
     }
 }
 
@@ -881,6 +965,9 @@ struct YouView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                }
+                Section {
+                    NavigationLink(value: Route.jaceChannel(handle: a.handle, name: a.name)) { Label("View your channel", systemImage: "person.crop.square") }
                 }
                 Section("Make") {
                     Button { composing = true } label: { Label("Write a post", systemImage: "square.and.pencil") }

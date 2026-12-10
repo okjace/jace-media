@@ -167,6 +167,7 @@ export function AccountMenu() {
           )}
           <div className="flex flex-col border-b border-line p-1.5 text-sm">
             {[
+              [`/u/${encodeURIComponent(current.handle)}`, "Your channel"],
               ["/library", "Library and history"],
               ["/import", "Import from YouTube"],
               ["/services", "Choose services"],

@@ -787,21 +787,27 @@
   }
 
   // ---------- Channel ----------
-  function channel(id, name) {
+  // kind "jace": a Jace Media channel, and id is the person's handle.
+  function channel(id, name, kind) {
+    kind = kind || "youtube";
     open({
       render: function () {
         frame(spinner("Loading " + name + "…"));
-        get("/api/app/channel/youtube/" + encodeURIComponent(id)).then(function (d) {
-          var subscribed = isFollowing("youtube", id);
+        get("/api/app/channel/" + kind + "/" + encodeURIComponent(id)).then(function (d) {
+          var ref = kind === "jace" ? d.channel.sub : id;
+          var subscribed = isFollowing(kind, ref);
           var head = '<div class="row" style="display:flex;align-items:center">' + face(d.channel.name, d.channel.picture, 6.5) +
             '<div style="margin-left:1.6rem"><h1 style="margin:0">' + esc(d.channel.name) + "</h1>" +
             (d.channel.subscribers ? '<p class="muted" style="margin:0.35rem 0 0;font-size:1.1rem">' + compact(d.channel.subscribers) + " subscribers</p>" : "") +
             (signedIn() ? '<button class="btn ' + (subscribed ? "" : "green") + '" data-tv data-tv-default id="subbtn">' + (subscribed ? icon("check") + "Subscribed" : icon("plus") + "Subscribe") + "</button>" : "") + "</div></div>";
-          fill(head + row("Videos", cards(d.videos, false, !signedIn())) + row("Shorts", cards(d.shorts.map(function (s) { s.short = true; return s; }), true)));
+          var ps = "";
+          for (var k = 0; k < (d.posts || []).length; k++) ps += postCard(d.posts[k], k, false);
+          fill(head + row("Videos", cards(d.videos, false, !signedIn())) + row("Shorts", cards(d.shorts.map(function (s) { s.short = true; return s; }), true)) + row("Posts", ps));
+          each(document.querySelectorAll("[data-post]"), function (el) { el.addEventListener("click", function () { readPost(d.posts[+el.getAttribute("data-post")]); }); });
           var sb = byId("subbtn");
           if (sb) sb.addEventListener("click", function () {
             subscribed = !subscribed;
-            setFollowing("youtube", id, d.channel.name, d.channel.picture, subscribed);
+            setFollowing(kind, ref, d.channel.name, d.channel.picture, subscribed);
             sb.className = "btn" + (subscribed ? "" : " green");
             sb.innerHTML = subscribed ? icon("check") + "Subscribed" : icon("plus") + "Subscribe";
           });
@@ -918,13 +924,16 @@
       var out = byId("sr");
       out.innerHTML = '<div style="position:relative;height:10rem">' + spinner("Searching…") + "</div>";
       api("/api/app/search?q=" + encodeURIComponent(q)).then(function (d) {
-        var ch = "";
+        var ch = "", people = d.people || [];
+        // Jace Media channels first, then YouTube's.
+        for (var pi = 0; pi < people.length; pi++) ch += '<button class="card round" data-tv data-pp="' + pi + '">' + face(people[pi].name, people[pi].picture, 6.5) + '<div class="s" style="margin-top:0.6rem">' + esc(people[pi].name) + '</div><div class="muted" style="font-size:0.9rem">Jace Media</div></button>';
         for (var i = 0; i < d.channels.length; i++) ch += '<button class="card round" data-tv data-ch="' + i + '">' + face(d.channels[i].name, d.channels[i].picture, 6.5) + '<div class="s" style="margin-top:0.6rem">' + esc(d.channels[i].name) + "</div></button>";
         var ps = "";
         for (var j = 0; j < d.posts.length; j++) ps += postCard(d.posts[j], j, false);
         out.innerHTML = row("Channels", ch) + row("Videos", cards(d.videos)) + row("Shorts", cards(d.shorts.map(function (s) { s.short = true; return s; }), true)) + row("Posts", ps) +
-          (d.videos.length || d.channels.length || d.posts.length ? "" : failed("Nothing found for “" + q + "”."));
+          (d.videos.length || d.channels.length || d.posts.length || people.length ? "" : failed("Nothing found for “" + q + "”."));
         wire(out);
+        each(out.querySelectorAll("[data-pp]"), function (el) { el.addEventListener("click", function () { var pp = people[+el.getAttribute("data-pp")]; channel(pp.handle, pp.name, "jace"); }); });
         each(out.querySelectorAll("[data-ch]"), function (el) { el.addEventListener("click", function () { var c = d.channels[+el.getAttribute("data-ch")]; channel(c.id, c.name); }); });
         each(out.querySelectorAll("[data-post]"), function (el) { el.addEventListener("click", function () { readPost(d.posts[+el.getAttribute("data-post")]); }); });
         var first = out.querySelector("[data-tv]");
@@ -1076,6 +1085,13 @@
       bez.className = "bezel";
       box.appendChild(bez);
       var bezT = null;
+      // Up the moment you press (YouTube draws its sign before it reports the change), until YouTube's has faded.
+      function showBez(playing) {
+        bez.innerHTML = icon(playing ? "pause" : "play", 4);
+        bez.className = "bezel on";
+        clearTimeout(bezT);
+        bezT = setTimeout(function () { bez.className = "bezel"; }, 1100);
+      }
       var p = null, gone = false, pendingId = null;
       loadYT().then(function (YT) {
         if (gone) return;
@@ -1090,12 +1106,7 @@
               e.target.playVideo();
             },
             onStateChange: function (e) {
-              if (e.data === 1 || e.data === 2) {
-                bez.innerHTML = icon(e.data === 1 ? "pause" : "play", 4);
-                bez.className = "bezel on";
-                clearTimeout(bezT);
-                bezT = setTimeout(function () { bez.className = e.data === 2 ? "bezel on still" : "bezel"; }, 900);
-              }
+              if (e.data === 1 || e.data === 2) showBez(e.data === 1);
               if (opts.onState) opts.onState(e.data === 1 || e.data === 3, e.data);
               if (e.data === 0 && opts.loop) { e.target.seekTo(0, true); e.target.playVideo(); }
               else if (e.data === 0 && opts.onEnded) opts.onEnded();
@@ -1107,8 +1118,8 @@
         kind: "youtube",
         // Switch to another video in the same player (much faster than a new player).
         load: function (id) { if (p && p.loadVideoById) p.loadVideoById(id); else pendingId = id; },
-        toggle: function () { if (!p) return; if (p.getPlayerState() === 1) p.pauseVideo(); else p.playVideo(); },
-        play: function () { if (p) p.playVideo(); }, pause: function () { if (p) p.pauseVideo(); },
+        toggle: function () { if (!p) return; if (p.getPlayerState() === 1) { showBez(false); p.pauseVideo(); } else { showBez(true); p.playVideo(); } },
+        play: function () { if (p) { showBez(true); p.playVideo(); } }, pause: function () { if (p) { showBez(false); p.pauseVideo(); } },
         seek: function (x) { if (p) p.seekTo(Math.max(0, p.getCurrentTime() + x), true); },
         time: function () { return p && p.getCurrentTime ? p.getCurrentTime() : 0; },
         duration: function () { return p && p.getDuration ? p.getDuration() : 0; },

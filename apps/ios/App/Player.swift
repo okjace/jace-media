@@ -65,6 +65,18 @@ final class PlayerModel: NSObject, ObservableObject {
     @Published var quality = UserDefaults.standard.string(forKey: "quality") ?? "default"
     @Published var captions = false
     @Published var error: String?
+    /// Jace Media's play/pause sign, up the moment you tap (YouTube draws its own before it reports
+    /// the change) and kept up until YouTube's has faded, so YouTube's never shows.
+    @Published var sign: String?
+    private var signWork: DispatchWorkItem?
+
+    func showSign(_ name: String) {
+        sign = name
+        signWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.sign = nil }
+        signWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: w)
+    }
 
     private(set) var av: AVPlayer?
     /// Picture in picture for Apple's engine (also starts by itself when you leave the app while playing).
@@ -193,12 +205,17 @@ final class PlayerModel: NSObject, ObservableObject {
     }
 
     fileprivate func receive(_ m: [String: Any]) {
-        if m["ready"] != nil { ready = true }
+        if m["ready"] != nil {
+            ready = true
+            // Asked to play before YouTube's player was ready (a Short made ahead of time).
+            if wantsPlay { js("player.playVideo()") }
+        }
         if let t = m["t"] as? Double { time = t }
         if let d = m["d"] as? Double, d > 0 { duration = d }
         if let b = m["b"] as? Double { buffered = b }
         if let s = m["state"] as? Int {
             // 1 playing, 2 paused, 3 buffering, 0 ended
+            if (s == 1 && !playing) || (s == 2 && playing) { showSign(s == 1 ? "pause.fill" : "play.fill") }
             playing = s == 1 || s == 3
             waiting = s == 3
             if s == 1 { ready = true; ended = false }
@@ -216,12 +233,16 @@ final class PlayerModel: NSObject, ObservableObject {
     // ----- Controls -----
 
     func play() {
+        if isYouTube { showSign("pause.fill") }
+        wantsPlay = true
         ended = false
         if let av { av.play(); av.rate = Float(rate) } else { js("player.playVideo()") }
         playing = true
     }
 
     func pause() {
+        if isYouTube { showSign("play.fill") }
+        wantsPlay = false
         if let av { av.pause() } else { js("player.pauseVideo()") }
         playing = false
     }
@@ -357,7 +378,7 @@ struct JacePlayerView: View {
             }
 
             // Jace Media's play sign; while paused it also covers YouTube's own.
-            if !model.playing || flash != nil || !model.ready {
+            if !model.playing || flash != nil || model.sign != nil || !model.ready {
                 centerButton
             }
 
@@ -372,7 +393,6 @@ struct JacePlayerView: View {
         .background(Color.black)
         .animation(.easeOut(duration: 0.2), value: controls)
         .onChange(of: model.playing) { _, playing in
-            flashSign(playing ? "pause.fill" : "play.fill")
             if playing { scheduleHide() }
         }
     }
@@ -401,7 +421,7 @@ struct JacePlayerView: View {
                     if model.ended { model.seek(to: 0) }
                     model.toggle()
                 } label: {
-                    Image(systemName: model.ended ? "arrow.counterclockwise" : flash ?? (model.playing ? "pause.fill" : "play.fill"))
+                    Image(systemName: model.ended ? "arrow.counterclockwise" : flash ?? model.sign ?? (model.playing ? "pause.fill" : "play.fill"))
                         .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 84, height: 84)

@@ -3,6 +3,15 @@
 Changes to the apps themselves. Pages that open the site inside the apps (and the TV app) update with the
 site, without an app update.
 
+## 2.3.0
+
+- Shorts start faster: the next Short gets ready while you watch the one you're on.
+- YouTube's own play and pause sign never shows: Jace Media's covers it the moment you tap.
+- Search finds Jace Media channels (people on Jace Media), and you can open their channel: posts,
+  videos, and Shorts.
+- Channels: Videos, Shorts, and Posts tabs, in order like YouTube: Latest, Popular, or Oldest.
+- View your own channel from You and from Settings.
+
 ## 2.2.0
 
 - New button in the middle of the tab bar on phones: write a post, upload a video, or go live.

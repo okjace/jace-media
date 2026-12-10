@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { VIDEO_SORTS, parseSort, sortVideos } from "@/lib/sortVideos";
 import { notFound, redirect } from "next/navigation";
 import { FollowButton } from "@/components/actions/FollowButton";
 import { Avatar } from "@/components/Avatar";
@@ -173,7 +174,8 @@ export default async function ChannelPage({ params, searchParams }: PageProps<"/
   const TABS = ["videos", "shorts", "live", "playlists", "posts"] as const;
   const tab = (TABS as readonly string[]).includes(String(sp.tab)) ? (sp.tab as (typeof TABS)[number]) : "videos";
   const hasShorts = (data.videos.some((v) => v.short) || tab === "shorts") && !ext.hideShorts;
-  const videos = await withDeArrow(data.videos.filter((v) => (tab === "shorts" ? v.short : !v.short)));
+  const sort = parseSort(sp.sort);
+  const videos = sortVideos(await withDeArrow(data.videos.filter((v) => (tab === "shorts" ? v.short : !v.short))), sort);
   // YouTube's extra tabs load only when opened (Live is checked every 5 minutes).
   const [liveNow, streams, playlists, community] = await Promise.all([
     yt && hasYouTubeApi ? channelLiveNow(ref) : null,
@@ -272,12 +274,28 @@ export default async function ChannelPage({ params, searchParams }: PageProps<"/
             </nav>
           )}
 
+          {(tab === "videos" || tab === "shorts") && videos.length > 1 && (
+            // Like YouTube: Latest first, or Popular, or Oldest.
+            <nav className="flex gap-2" aria-label="Order">
+              {VIDEO_SORTS.map((o) => (
+                <Link
+                  key={o.id}
+                  href={`?tab=${tab}&sort=${o.id}${pages > 1 ? `&pages=${pages}` : ""}`}
+                  scroll={false}
+                  aria-current={sort === o.id ? "true" : undefined}
+                  className={`rounded-lg px-3 py-1 text-sm font-medium ${sort === o.id ? "bg-foreground text-background" : "bg-foreground/[.07] hover:bg-foreground/[.12]"}`}
+                >
+                  {o.label}
+                </Link>
+              ))}
+            </nav>
+          )}
           {(tab === "videos" || tab === "shorts") &&
             (videos.length ? <VideoGrid videos={videos} /> : <EmptyState title="Nothing here yet" />)}
           {(tab === "videos" || tab === "shorts") && data.more && (
             <div className="flex justify-center">
               <Link
-                href={`?tab=${tab}&pages=${pages + 1}`}
+                href={`?tab=${tab}&sort=${sort}&pages=${pages + 1}`}
                 scroll={false}
                 className="rounded-full border border-line px-5 py-2 text-sm font-medium hover:bg-foreground/[.05]"
               >

@@ -7,6 +7,7 @@ import { FollowButton } from "@/components/actions/FollowButton";
 import { ChannelHold } from "@/components/actions/ChannelHold";
 import { signInHref, useApp } from "@/components/AppProvider";
 import { VideoPlayer } from "@/components/player/VideoPlayer";
+import { loadYouTubeApi } from "@/components/player/youtubeApi";
 import type { VideoCard } from "@/lib/types";
 import { SourceBadge } from "./SourceBadge";
 import { ShortComments } from "./ShortComments";
@@ -41,6 +42,10 @@ export function ShortsPlayer({ shorts: initial, start = 0, followed = [] }: { sh
   const [liked, setLiked] = useState<Set<string>>(new Set());
   const [disliked, setDisliked] = useState<Set<string>>(new Set());
   const [comments, setComments] = useState(false);
+  // Start loading YouTube's player code right away, before the first Short asks for it.
+  useEffect(() => {
+    loadYouTubeApi().catch(() => {});
+  }, []);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const lastMove = useRef(0);

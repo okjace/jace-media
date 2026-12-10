@@ -59,6 +59,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        {/* YouTube's player and pictures: connect early so videos and Shorts start sooner. */}
+        <link rel="preconnect" href="https://www.youtube.com" />
+        <link rel="preconnect" href="https://www.youtube-nocookie.com" />
+        <link rel="preconnect" href="https://i.ytimg.com" />
+        <link rel="preconnect" href="https://s.ytimg.com" />
+        <link rel="preconnect" href="https://yt3.ggpht.com" />
       </head>
       <body className="flex min-h-full flex-col">
         <AppProvider current={current} others={others} services={services} feeds={feeds} extensions={extensions} subs={subs} invidious={invidiousConfigured} autoSignIn={autoSignIn}>

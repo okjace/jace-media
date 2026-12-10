@@ -66,6 +66,16 @@ class JacePlayer(context: Context, val youtubeId: String?, val url: String?, val
     var quality by mutableStateOf(prefs(context).getString("quality", "default") ?: "default")
     var captions by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    private var wantsPlay = autoplay
+    /** Jace Media's play/pause sign: up the moment you tap, until YouTube's own has faded. */
+    var sign by mutableStateOf<String?>(null)
+    private val clearSign = Runnable { sign = null }
+
+    fun showSign(name: String) {
+        sign = name
+        main.removeCallbacks(clearSign)
+        main.postDelayed(clearSign, 1100)
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val appContext = context.applicationContext
@@ -149,11 +159,16 @@ class JacePlayer(context: Context, val youtubeId: String?, val url: String?, val
     private fun receive(message: String) {
         val m = runCatching { Api.json.parseToJsonElement(message).jsonObject }.getOrNull() ?: return
         fun num(k: String) = (m[k])?.jsonPrimitive?.doubleOrNull
-        if (m.containsKey("ready")) ready = true
+        if (m.containsKey("ready")) {
+            ready = true
+            // Asked to play before YouTube's player was ready (a Short made ahead of time).
+            if (wantsPlay) js("player.playVideo()")
+        }
         num("t")?.let { time = it }
         num("d")?.let { if (it > 0) duration = it }
         num("b")?.let { buffered = it.toFloat() }
         m["state"]?.jsonPrimitive?.intOrNull?.let { s ->
+            if ((s == 1 && !playing) || (s == 2 && playing)) showSign(if (s == 1) "pause" else "play")
             playing = s == 1 || s == 3
             waiting = s == 3
             if (s == 1) { ready = true; ended = false }
@@ -165,12 +180,16 @@ class JacePlayer(context: Context, val youtubeId: String?, val url: String?, val
     private fun js(code: String) { web?.evaluateJavascript("try{$code}catch(e){}", null) }
 
     fun play() {
+        if (youtubeId != null) showSign("pause")
+        wantsPlay = true
         ended = false
         if (exo != null) { if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0); exo.play() } else js("player.playVideo()")
         playing = true
     }
 
     fun pause() {
+        if (youtubeId != null) showSign("play")
+        wantsPlay = false
         if (exo != null) exo.pause() else js("player.pauseVideo()")
         playing = false
     }
@@ -319,11 +338,6 @@ fun JacePlayerView(player: JacePlayer, fullscreen: Boolean, onFullscreen: (Boole
             controls = false
         }
     }
-    LaunchedEffect(player.playing) {
-        flash = if (player.playing) "pause" else "play"
-        delay(700)
-        flash = null
-    }
 
     Box(modifier.background(Color.Black)) {
         PlayerSurface(player, Modifier.fillMaxSize())
@@ -343,7 +357,7 @@ fun JacePlayerView(player: JacePlayer, fullscreen: Boolean, onFullscreen: (Boole
         )
 
         // Jace Media's play sign; solid, so YouTube's own never shows through.
-        if (!player.playing || flash != null || !player.ready) {
+        if (!player.playing || flash != null || player.sign != null || !player.ready) {
             Box(Modifier.align(Alignment.Center).size(84.dp).clip(CircleShape).background(Background).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                 .clickable { if (player.ended) player.seek(0.0); player.toggle(); poke++ },
                 contentAlignment = Alignment.Center,
@@ -355,7 +369,9 @@ fun JacePlayerView(player: JacePlayer, fullscreen: Boolean, onFullscreen: (Boole
                         player.ended -> Icons.Filled.Replay
                         flash == "back" -> Icons.Filled.FastRewind
                         flash == "fwd" -> Icons.Filled.FastForward
-                        flash == "pause" || (flash == null && player.playing) -> Icons.Filled.Pause
+                        flash == "pause" || (flash == null && player.sign == "pause") -> Icons.Filled.Pause
+                        flash == null && player.sign == "play" -> Icons.Filled.PlayArrow
+                        flash == null && player.playing -> Icons.Filled.Pause
                         else -> Icons.Filled.PlayArrow
                     }
                     Icon(icon, null, tint = Color.White, modifier = Modifier.size(40.dp))

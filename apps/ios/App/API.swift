@@ -124,6 +124,7 @@ struct SearchResults: Decodable {
     let shorts: [Video]
     let channels: [FoundChannel]
     let posts: [Post]
+    let people: [FoundPerson]?
 }
 
 struct VideoStream: Decodable {
@@ -161,10 +162,23 @@ struct ChannelPage: Decodable {
         let picture: String?
         let banner: String?
         let subscribers: Double?
+        let sub: String?
+        let handle: String?
+        let bio: String?
     }
     let channel: Info
     let videos: [Video]
     let shorts: [Video]
+    let posts: [Post]?
+}
+
+/// A Jace Media channel (a person on Jace Media) found by search.
+struct FoundPerson: Decodable, Hashable, Identifiable {
+    let sub: String
+    let handle: String
+    let name: String
+    let picture: String?
+    var id: String { sub }
 }
 
 struct HistoryItem: Decodable, Identifiable, Hashable {

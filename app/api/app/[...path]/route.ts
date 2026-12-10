@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { getAccountList, getViewer } from "@/lib/auth";
 import { buildFeed, getFeed, listFeeds } from "@/lib/customfeeds";
-import { jaceVideo, jaceVideos } from "@/lib/data";
+import { jaceVideo, jaceVideos, jaceVideosBy } from "@/lib/data";
 import { jacePosts } from "@/lib/feeds";
 import { dislikeCount, listSubscriptions, recentHistory, videoVote } from "@/lib/library";
 import { getExtensions, getServices } from "@/lib/prefs";
@@ -19,6 +19,8 @@ import { dislikes, withDeArrow } from "@/lib/ytextras";
 import { sponsorSegments } from "@/lib/sponsorblock";
 import { liveNow } from "@/lib/golive";
 import { pinnedAmong } from "@/lib/tvpin";
+import { getProfileByHandle, searchProfiles } from "@/lib/profiles";
+import { parseSort, sortVideos } from "@/lib/sortVideos";
 import { listNotifications, markAllRead } from "@/lib/notifications";
 import { continueWatching, getPlaylist, listPlaylists, watchLaterId } from "@/lib/playlists";
 import { youtubeLive } from "@/lib/live";
@@ -304,12 +306,14 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
         const q = (sp.get("q") ?? "").trim().slice(0, 200);
         if (!q) return send({ videos: [], shorts: [], channels: [], posts: [] });
         const taste = await getTaste();
-        const [yt, jace, shorts, channels, posts] = await Promise.all([
+        const [yt, jace, shorts, channels, posts, people] = await Promise.all([
           taste.services.includes("youtube") ? search(q, 30).then((r) => r ?? []) : [],
           taste.services.includes("jacevideos") ? jaceVideos({ q, limit: 20 }).then((r) => r.videos) : [],
           taste.services.includes("youtube") ? searchShorts(q, 16) : [],
           taste.services.includes("youtube") ? searchChannels(q, 10) : [],
           taste.services.includes("jace") ? jacePosts({ q, limit: 20 }).then((r) => r.items) : [],
+          // Jace Media channels: people on Jace Media.
+          searchProfiles(q, 10).catch(() => []),
         ]);
         const videos = await filterVideos(dedupe([...jace, ...yt]));
         return send({
@@ -317,6 +321,7 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
           shorts: (await filterVideos(shorts)).map(video),
           channels: channels.map((c) => ({ ...c, picture: abs((c as { picture?: string | null }).picture) })),
           posts: (await filterPosts(posts)).map(post),
+          people: people.map((p) => ({ sub: p.sub, handle: p.handle, name: p.name, picture: abs(p.picture), bio: p.bio })),
         });
       }
       case "watch": {
@@ -401,9 +406,23 @@ export async function GET(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
           const list = uploads?.videos ?? fallback?.videos ?? [];
           return send({
             channel: info ? { ...info, picture: abs(info.picture), banner: abs(info.banner) } : { id: ref, name: fallback?.name ?? "Channel", picture: null },
-            videos: (await filterVideos(list.filter((v) => !v.short))).map(video),
-            shorts: (await filterVideos(list.filter((v) => v.short))).map(video),
+            videos: sortVideos(await filterVideos(list.filter((v) => !v.short)), parseSort(sp.get("sort"))).map(video),
+            shorts: sortVideos(await filterVideos(list.filter((v) => v.short)), parseSort(sp.get("sort"))).map(video),
             next: uploads?.next ?? null,
+          });
+        }
+        if (kind === "jace" && ref) {
+          // A Jace Media channel, by handle: their videos, Shorts, and posts.
+          const profile = await getProfileByHandle(decodeURIComponent(ref)).catch(() => null);
+          if (!profile || profile.banned) return json({ error: "That channel doesn't exist." }, 404);
+          const [vids, posts] = await Promise.all([jaceVideosBy(profile.sub).catch(() => []), jacePosts({ authorSub: profile.sub, limit: 50 }).then((r) => r.items)]);
+          const ok = await filterVideos(vids);
+          return send({
+            channel: { id: profile.sub, sub: profile.sub, handle: profile.handle, name: profile.name, picture: abs(profile.picture), banner: null, bio: profile.bio, subscribers: null },
+            videos: sortVideos(ok.filter((v) => !v.short), parseSort(sp.get("sort"))).map(video),
+            shorts: sortVideos(ok.filter((v) => v.short), parseSort(sp.get("sort"))).map(video),
+            posts: (await filterPosts(posts)).map(post),
+            next: null,
           });
         }
         return json({ error: "Unknown channel." }, 404);

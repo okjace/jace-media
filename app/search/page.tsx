@@ -110,7 +110,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
     want("shorts") && yt ? searchShorts(q, big ? 24 : 12) : Promise.resolve([] as VideoCard[]),
     want("channels") && yt ? searchChannels(q, big ? 18 : 6) : Promise.resolve([] as ChannelResult[]),
     want("people", "channels") && peopleNetworks.length ? searchPeople(q, peopleNetworks) : Promise.resolve([] as PersonResult[]),
-    want("people") && (has("jace") || has("jacevideos")) ? searchProfiles(q, big ? 24 : 8).catch(() => [] as Profile[]) : Promise.resolve([] as Profile[]),
+    want("people", "channels") ? searchProfiles(q, big ? 24 : 8).catch(() => [] as Profile[]) : Promise.resolve([] as Profile[]),
     want("playlists") && yt ? searchPlaylists(q, big ? 18 : 6) : Promise.resolve([] as PlaylistResult[]),
     want("live") && yt ? searchLive(q, big ? 18 : 6) : Promise.resolve([] as VideoCard[]),
     want("live") && has("jacelive") ? jaceLiveSets(q) : Promise.resolve([] as JaceLiveSet[]),
@@ -168,7 +168,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
                 <Avatar name={p.name} src={p.picture} size={52} />
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">{p.name}</span>
-                  <span className="block truncate text-xs text-muted">@{p.handle} · Jace Media</span>
+                  <span className="block truncate text-xs text-muted">@{p.handle} · Jace Media channel</span>
                 </span>
               </Link>
             ))}

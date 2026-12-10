@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { VIDEO_SORTS, parseSort, sortVideos } from "@/lib/sortVideos";
 import { notFound } from "next/navigation";
 import { FollowButton } from "@/components/actions/FollowButton";
 import { UserAvatar } from "@/components/live/LiveHosts";
@@ -39,8 +40,9 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
   ]);
   const mine = viewer?.sub === profile.sub;
   const following = taste.following.has(`jace:${profile.sub.toLowerCase()}`);
-  const longVideos = videos.filter((v) => !v.short);
-  const shorts = videos.filter((v) => v.short);
+  const sort = parseSort((await searchParams).sort);
+  const longVideos = sortVideos(videos.filter((v) => !v.short), sort);
+  const shorts = sortVideos(videos.filter((v) => v.short), sort);
   const counts = { posts: total, videos: longVideos.length, shorts: shorts.length };
   // Open on the tab that has something in it.
   const wanted = (await searchParams).tab;
@@ -97,6 +99,22 @@ export default async function ProfilePage({ params, searchParams }: PageProps<"/
         <div className="mx-auto w-full max-w-2xl">
           <FeedList items={posts.items} empty={mine ? "You haven't posted yet." : "No posts yet."} />
         </div>
+      )}
+      {(tab === "videos" || tab === "shorts") && (tab === "videos" ? longVideos : shorts).length > 1 && (
+        // Like YouTube: Latest first, or Popular, or Oldest.
+        <nav className="flex gap-2" aria-label="Order">
+          {VIDEO_SORTS.map((o) => (
+            <Link
+              key={o.id}
+              href={`?tab=${tab}&sort=${o.id}`}
+              scroll={false}
+              aria-current={sort === o.id ? "true" : undefined}
+              className={`rounded-lg px-3 py-1 text-sm font-medium ${sort === o.id ? "bg-foreground text-background" : "bg-foreground/[.07] hover:bg-foreground/[.12]"}`}
+            >
+              {o.label}
+            </Link>
+          ))}
+        </nav>
       )}
       {tab === "videos" && <VideoGrid videos={longVideos} />}
       {tab === "shorts" && <VideoGrid videos={shorts} />}
